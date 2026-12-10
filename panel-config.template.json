@@ -1,0 +1,6 @@
+{
+  "domain": "__DOMAIN__",
+  "server_port": 53,
+  "uuid": "__UUID__",
+  "panel_port": __PANEL_PORT__
+}

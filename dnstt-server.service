@@ -1,0 +1,17 @@
+[Unit]
+Description=DNSTT fork server (xray-custom, VLESS over DNSTT, 40 QType)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=SLOWDNS_KCP_WINDOW=512
+ExecStartPre=+/usr/local/bin/dnstt-notrack.sh start
+ExecStart=/usr/local/bin/xray-custom run -config /usr/local/etc/dnstt-server/config.json
+ExecStopPost=+/usr/local/bin/dnstt-notrack.sh stop
+Restart=on-failure
+RestartSec=5s
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=multi-user.target

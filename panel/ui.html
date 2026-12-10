@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DNSTT Panel — Generator Config</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;background:#0f1419;color:#e6edf3}
+.wrap{max-width:640px;margin:0 auto;padding:16px 14px 40px}
+header{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:6px 0 14px}
+h1{font-size:20px;margin:0}.sub{color:#8b98a5;font-size:13px;margin:2px 0 0}
+.card{background:#161d27;border:1px solid #26303d;border-radius:14px;padding:18px 16px;margin-bottom:14px}
+.card h2{font-size:15px;margin:0 0 12px}
+.row{display:flex;justify-content:space-between;gap:12px;padding:6px 0;font-size:14px;border-bottom:1px dashed #26303d}
+.row:last-child{border-bottom:0}.k{color:#8b98a5}.v{font-weight:600;text-align:right;word-break:break-all}
+label{font-size:13px;color:#8b98a5;display:block;margin:14px 0 6px}
+label:first-of-type{margin-top:0}
+select,input[type=text]{width:100%;padding:12px;border-radius:10px;border:1px solid #26303d;
+background:#0f1419;color:#e6edf3;font-size:15px}
+.hint{font-size:12px;color:#8b98a5;margin:6px 0 0;line-height:1.5}
+.out{width:100%;padding:12px;border-radius:10px;border:1px solid #26303d;background:#0b0f14;color:#a5f3c5;
+font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;word-break:break-all;white-space:pre-wrap;
+max-height:220px;overflow:auto}
+.btns{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+button{padding:11px 16px;border:0;border-radius:10px;background:#00a884;color:#fff;font-size:14px;
+font-weight:600;cursor:pointer}
+button.ghost{background:#26303d;color:#e6edf3}
+button:active{transform:scale(.98)}
+.qr{display:flex;justify-content:center;padding:8px 0 2px}
+.qr img{width:220px;height:220px;background:#fff;border-radius:12px;padding:6px}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(80px);background:#00a884;
+color:#fff;padding:11px 20px;border-radius:999px;font-size:14px;font-weight:600;transition:transform .25s;z-index:9}
+.toast.show{transform:translateX(-50%) translateY(0)}
+</style></head><body>
+<div class="wrap">
+<header>
+  <div><h1>🌐 DNSTT Panel</h1><p class="sub">Generator config buat APK kamu</p></div>
+</header>
+
+<div class="card"><h2>Info Server</h2>
+  <div class="row"><span class="k">Domain (NS)</span><span class="v" id="infoDomain">…</span></div>
+  <div class="row"><span class="k">Port</span><span class="v" id="infoPort">…</span></div>
+  <div class="row"><span class="k">Protokol</span><span class="v">VLESS over DNSTT (keyless)</span></div>
+  <div class="row"><span class="k">Status</span><span class="v" id="infoStatus">memuat…</span></div>
+</div>
+
+<div class="card"><h2>Pengaturan Config</h2>
+  <label for="qtype">QType (tipe record DNS)</label>
+  <select id="qtype"></select>
+  <p class="hint" id="qtypeHint"></p>
+
+  <label for="resolver">Resolver DNS</label>
+  <select id="resolver">
+    <option value="operator" selected>DNS Operator (disarankan)</option>
+    <option value="1.1.1.1:53">Cloudflare — 1.1.1.1</option>
+    <option value="8.8.8.8:53">Google — 8.8.8.8</option>
+    <option value="9.9.9.9:53">Quad9 — 9.9.9.9</option>
+    <option value="custom">Custom…</option>
+  </select>
+  <input type="text" id="resolverCustom" placeholder="contoh: 112.215.198.254:53" style="display:none;margin-top:8px">
+  <p class="hint">DNS Operator = aplikasi mendeteksi DNS dari jaringan HP kamu, lalu query
+  direkursi ke server ini. Ini jalur yang terbukti jalan di operator yang memblokir
+  UDP 53 langsung ke IP sembarang.</p>
+
+  <label for="remark">Nama / Remark</label>
+  <input type="text" id="remark" value="DNSTT Server Sendiri" maxlength="60">
+</div>
+
+<div class="card"><h2>Link Config</h2>
+  <div class="out" id="linkOut">…</div>
+  <div class="btns"><button id="copyLink">📋 Salin Link</button></div>
+  <div class="qr"><img id="qrImg" alt="QR link config"></div>
+  <p class="hint" style="text-align:center">Scan QR ini dari aplikasi, atau salin link-nya lalu impor.</p>
+</div>
+
+<div class="card"><h2>Config JSON Xray</h2>
+  <div class="out" id="jsonOut">…</div>
+  <div class="btns">
+    <button id="copyJson">📋 Salin JSON</button>
+    <button class="ghost" id="dlJson">⬇ Unduh config.json</button>
+  </div>
+  <p class="hint" id="jsonHint"></p>
+</div>
+</div>
+<div class="toast" id="toast">Tersalin ✓</div>
+
+<script>
+let INFO = null;
+const $ = id => document.getElementById(id);
+
+function toast(msg){
+  const t = $('toast'); t.textContent = msg; t.classList.add('show');
+  setTimeout(()=>t.classList.remove('show'), 1600);
+}
+async function copyText(text){
+  try { await navigator.clipboard.writeText(text); toast('Tersalin ✓'); }
+  catch(e){
+    const ta = document.createElement('textarea');
+    ta.value = text; document.body.appendChild(ta); ta.select();
+    document.execCommand('copy'); ta.remove(); toast('Tersalin ✓');
+  }
+}
+function resolverValue(){
+  const sel = $('resolver').value;
+  if (sel === 'custom'){
+    let v = $('resolverCustom').value.trim();
+    if (v && !v.includes(':')) v += ':53';
+    return v || 'operator';
+  }
+  return sel;
+}
+function buildLink(){
+  const q = $('qtype').value;
+  const resolver = resolverValue();
+  const remark = $('remark').value.trim() || 'DNSTT';
+  const params = new URLSearchParams({
+    type: 'dnstt', security: 'none', domain: INFO.domain,
+    resolver: resolver, transport: 'udp', qtype: q
+  });
+  return 'vless://' + INFO.uuid + '@' + INFO.domain + ':' + INFO.server_port +
+         '?' + params.toString() + '#' + encodeURIComponent(remark);
+}
+function buildJson(){
+  const q = $('qtype').value;
+  const resolver = resolverValue();
+  const server = resolver === 'operator' ? 'IP-DNS-OPERATOR:53' : resolver;
+  const cfg = {
+    log: { loglevel: 'warning' },
+    inbounds: [{ tag: 'socks-in', listen: '127.0.0.1', port: 10808,
+                 protocol: 'socks', settings: { udp: true } }],
+    outbounds: [{
+      tag: 'vless-dnstt', protocol: 'vless',
+      settings: { vnext: [{ address: INFO.domain, port: INFO.server_port,
+                            users: [{ id: INFO.uuid, encryption: 'none' }] }] },
+      streamSettings: { network: 'dnstt', dnsttSettings: {
+        domain: INFO.domain, server: server, transport: 'udp', qtype: q } }
+    }]
+  };
+  return JSON.stringify(cfg, null, 2);
+}
+function refresh(){
+  if (!INFO) return;
+  const sel = $('qtype');
+  const info = INFO.qtypes.find(x => x.name === sel.value);
+  $('qtypeHint').textContent = info
+    ? 'Kapasitas ±' + info.capacity + ' byte per jawaban DNS. SPF/TXT/NULL/DNSKEY paling besar; ' +
+      'tipe eksotis kadang lolos saringan operator yang memblokir TXT.'
+    : '';
+  $('resolverCustom').style.display = $('resolver').value === 'custom' ? 'block' : 'none';
+  const link = buildLink();
+  $('linkOut').textContent = link;
+  $('qrImg').src = '/qr?text=' + encodeURIComponent(link);
+  $('jsonOut').textContent = buildJson();
+  $('jsonHint').textContent = resolverValue() === 'operator'
+    ? 'Catatan: JSON Xray butuh IP resolver yang konkret — ganti IP-DNS-OPERATOR dengan IP DNS ' +
+      'operator kamu. Link di atas tidak perlu, aplikasi mendeteksinya sendiri.'
+    : 'Siap dipakai sebagai config client Xray/fork core (SOCKS di 127.0.0.1:10808).';
+}
+async function init(){
+  const r = await fetch('/api/info');
+  if (!r.ok){ location.reload(); return; }
+  INFO = await r.json();
+  $('infoDomain').textContent = INFO.domain;
+  $('infoPort').textContent = INFO.server_port + ' / UDP';
+  $('infoStatus').textContent = '🟢 Aktif';
+  const sel = $('qtype');
+  // SPF/TXT/NULL/DNSKEY di atas, sisanya urut registry
+  const first = ['SPF','TXT','NULL','DNSKEY'];
+  const ordered = [...INFO.qtypes].sort((a,b)=>{
+    const ia = first.indexOf(a.name), ib = first.indexOf(b.name);
+    if (ia >= 0 || ib >= 0) return (ia<0?99:ia) - (ib<0?99:ib);
+    return 0;
+  });
+  for (const q of ordered){
+    const o = document.createElement('option');
+    o.value = q.name;
+    o.textContent = q.name + '  (±' + q.capacity + ' B/jawaban)';
+    sel.appendChild(o);
+  }
+  sel.value = 'SPF';
+  for (const id of ['qtype','resolver','resolverCustom','remark'])
+    $(id).addEventListener('input', refresh);
+  $('copyLink').onclick = () => copyText($('linkOut').textContent);
+  $('copyJson').onclick = () => copyText($('jsonOut').textContent);
+  $('dlJson').onclick = () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([$('jsonOut').textContent], {type:'application/json'}));
+    a.download = 'dnstt-config.json'; a.click(); URL.revokeObjectURL(a.href);
+  };
+  refresh();
+}
+init();
+</script>
+</body></html>
