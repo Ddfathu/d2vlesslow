@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""DNSTT Panel — web UI generator config + monitoring + switch mode.
+"""DNSTT Panel — generator config + monitoring + Pengaturan Speed.
 
 Python stdlib saja (+ segno vendored untuk QR). Konfigurasi dibaca dari
 config.json di folder yang sama (chmod 600): domain, uuid, panel_port.
 Panel terbuka tanpa login (keputusan pemilik server); siapa pun yang
 tahu URL panel bisa membuat config, memakai server ini, dan mengganti
-mode tuning/ori. Switch mode hanya lewat POST dan selalu di-log.
+pengaturan speed. Perubahan pengaturan hanya lewat POST dan di-log.
 
 Monitoring (/api/stats):
 - Paket kebuang: Udp RcvbufErrors dari /proc/net/snmp (counter kernel).
@@ -17,13 +17,21 @@ Monitoring (/api/stats):
   (stream tunnel ke internet) — perkiraan, jumlah HP tidak bisa
   diketahui pasti karena query datang lewat resolver operator.
 
-Mode:
-- tuning: buffer UDP kernel besar (rmem/wmem max 16 MiB, default
-  1 MiB), SLOWDNS_KCP_WINDOW=512, NOTRACK UDP 53.
-- ori: nilai sebelum tuning (max 4 MiB, default 212992), tanpa env
-  KCP window (default fork), tanpa NOTRACK.
-Switch menerapkan sysctl + drop-in systemd + mode file (dibaca
-dnstt-notrack.sh), lalu restart dnstt-server dan verifikasi.
+Pengaturan Speed (semua knob server yang nyata bisa diutak-atik;
+hasil bedah binary: satu-satunya env fork adalah
+SLOWDNS_KCP_WINDOW 128-512, dnsttSettings tidak punya field tuning):
+- kcp_window: None (default fork) atau 128-512 langkah 32.
+- buf_max / buf_default: rmem+wmem max/default kernel.
+- notrack: bypass conntrack UDP 53 hidup/mati.
+- loglevel: warning/none di config server (none = hemat CPU log).
+- backlog: net.core.netdev_max_backlog (antrian terima kernel).
+- ct_timeout: nf_conntrack_udp_timeout_stream (hanya berpengaruh
+  saat NOTRACK mati).
+Preset Mode Tuning / Mode Ori adalah bundel nilai di atas; nilai
+yang tidak cocok keduanya dilabeli Custom. Menerapkan pengaturan
+menulis sysctl.d + drop-in systemd + file mode/notrack + loglevel
+config (divalidasi xray -test dulu), restart dnstt-server, lalu
+verifikasi; gagal verifikasi = rollback ke pengaturan sebelumnya.
 Panel jalan sebagai root; unit membatasi tulis lewat
 ProtectSystem=full + ReadWritePaths sempit.
 """
@@ -51,33 +59,59 @@ PANEL_PORT = int(CFG.get("panel_port", 2053))
 
 STATE_PATH = os.path.join(BASE, "state.json")
 MODE_PATH = os.path.join(BASE, "mode")
+NOTRACK_PATH = os.path.join(BASE, "notrack")
 SYSCTL_CONF = "/etc/sysctl.d/99-d2vlesslow-udp.conf"
 DROPIN_DIR = "/etc/systemd/system/dnstt-server.service.d"
 DROPIN_PATH = os.path.join(DROPIN_DIR, "10-d2vlesslow-mode.conf")
 ACCT_SCRIPT = "/usr/local/bin/dnstt-acct.sh"
+SERVER_CONFIG = CFG.get("server_config", "/usr/local/etc/dnstt-server/config.json")
+XRAY_BIN = CFG.get("xray_bin", "/usr/local/bin/xray-custom")
 
-MODES = {
+# Preset = bundel nilai Pengaturan Speed. Nilai ekstra (loglevel,
+# backlog, ct_timeout) sama di kedua preset (nilai bawaan), jadi
+# mengubahnya saja sudah membuat label jadi Custom — memang begitu
+# adanya, preset lama tidak pernah menyentuh tiga knob itu.
+PRESETS = {
     "tuning": {
-        "sysctl": {
-            "net.core.rmem_max": 16777216,
-            "net.core.wmem_max": 16777216,
-            "net.core.rmem_default": 1048576,
-            "net.core.wmem_default": 1048576,
-        },
-        "kcp_window": "512",
+        "kcp_window": 512,
+        "buf_max": 16777216,       # 16 MiB
+        "buf_default": 1048576,    # 1 MiB
         "notrack": True,
+        "loglevel": "warning",
+        "backlog": 1000,
+        "ct_timeout": 120,
     },
     "ori": {
-        "sysctl": {
-            "net.core.rmem_max": 4194304,
-            "net.core.wmem_max": 4194304,
-            "net.core.rmem_default": 212992,
-            "net.core.wmem_default": 212992,
-        },
-        "kcp_window": None,
+        "kcp_window": None,        # default fork (env tidak diset)
+        "buf_max": 4194304,        # 4 MiB
+        "buf_default": 212992,     # ~208 KiB bawaan Ubuntu
         "notrack": False,
+        "loglevel": "warning",
+        "backlog": 1000,
+        "ct_timeout": 120,
     },
 }
+
+# Nilai yang diterima kontrol UI (validasi ketat di server).
+ALLOWED = {
+    "buf_max": [1048576, 2097152, 4194304, 8388608, 16777216, 33554432],
+    "buf_default": [212992, 524288, 1048576, 2097152],
+    "loglevel": ["warning", "none"],
+    "backlog": [1000, 5000, 10000, 30000],
+    "ct_timeout": [30, 60, 120, 180, 300],
+}
+
+
+def settings_sysctl(s):
+    """Pengaturan -> dict sysctl yang diterapkan + dipersist."""
+    return {
+        "net.core.rmem_max": s["buf_max"],
+        "net.core.wmem_max": s["buf_max"],
+        "net.core.rmem_default": s["buf_default"],
+        "net.core.wmem_default": s["buf_default"],
+        "net.core.netdev_max_backlog": s["backlog"],
+        "net.netfilter.nf_conntrack_udp_timeout_stream": s["ct_timeout"],
+    }
 
 # 40 QType yang didukung core fork + d2xray (nama, nomor, kapasitas byte
 # payload downstream per jawaban) — sama persis dengan registry DnsttQTypes.
@@ -250,15 +284,113 @@ def streams_last_minute():
     return v
 
 
-def read_sysctl():
+def read_sysctl(keys=None):
+    if keys is None:
+        keys = list(settings_sysctl(PRESETS["tuning"]).keys())
     vals = {}
-    for key in MODES["tuning"]["sysctl"]:
+    for key in keys:
         try:
             with open("/proc/sys/" + key.replace(".", "/")) as f:
                 vals[key] = int(f.read().strip())
         except Exception:  # noqa: BLE001
             vals[key] = None
     return vals
+
+
+# ---------- Pengaturan Speed: baca nilai aktif ----------
+def read_kcp_window():
+    """KCP window dari drop-in systemd; None = default fork."""
+    try:
+        with open(DROPIN_PATH) as f:
+            for line in f:
+                line = line.strip()
+                if line.startswith("Environment=SLOWDNS_KCP_WINDOW="):
+                    return int(line.rsplit("=", 1)[1])
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def read_notrack():
+    """True kalau rule NOTRACK UDP 53 benar-benar terpasang."""
+    for chain in ("PREROUTING", "OUTPUT"):
+        rc, out, _ = run(["iptables", "-w", "5", "-t", "raw", "-S", chain])
+        if rc == 0 and "dnstt-server" in out and "--notrack" in out:
+            return True
+    # iptables tidak terbaca: jatuh ke file penanda panel.
+    try:
+        with open(NOTRACK_PATH) as f:
+            return f.read().strip() == "on"
+    except Exception:  # noqa: BLE001
+        return STATE.get("mode") == "tuning"
+
+
+def read_loglevel():
+    try:
+        with open(SERVER_CONFIG) as f:
+            return json.load(f).get("log", {}).get("loglevel", "warning")
+    except Exception:  # noqa: BLE001
+        return "warning"
+
+
+_settings_cache = {"t": 0.0, "v": None}
+
+
+def current_settings(force=False):
+    """Nilai pengaturan yang BENAR-BENAR aktif sekarang (bukan state
+    panel): sysctl live + drop-in + iptables + config server.
+    Di-cache 3 dtk karena dipanggil poll monitoring."""
+    now = time.time()
+    if not force and _settings_cache["v"] is not None \
+            and now - _settings_cache["t"] < 3:
+        return dict(_settings_cache["v"])
+    sc = read_sysctl()
+    s = {
+        "kcp_window": read_kcp_window(),
+        "buf_max": sc.get("net.core.rmem_max"),
+        "buf_default": sc.get("net.core.rmem_default"),
+        "notrack": read_notrack(),
+        "loglevel": read_loglevel(),
+        "backlog": sc.get("net.core.netdev_max_backlog"),
+        "ct_timeout": sc.get("net.netfilter.nf_conntrack_udp_timeout_stream"),
+    }
+    _settings_cache["t"] = now
+    _settings_cache["v"] = dict(s)
+    return s
+
+
+def mode_label(settings):
+    for name, preset in PRESETS.items():
+        if all(settings.get(k) == v for k, v in preset.items()):
+            return name
+    return "custom"
+
+
+def validate_settings(payload):
+    """Payload UI -> dict pengaturan bersih, atau (None, pesan)."""
+    if not isinstance(payload, dict):
+        return None, "payload pengaturan tidak valid"
+    s = {}
+    kcp = payload.get("kcp_window", None)
+    if kcp is not None:
+        if not isinstance(kcp, int) or isinstance(kcp, bool) \
+                or kcp < 128 or kcp > 512 or kcp % 32 != 0:
+            return None, "KCP window harus kosong (default) atau 128-512 langkah 32"
+    s["kcp_window"] = kcp
+    for key in ("buf_max", "buf_default", "backlog", "ct_timeout"):
+        v = payload.get(key)
+        if v not in ALLOWED[key]:
+            return None, "nilai %s tidak dikenal: %r" % (key, v)
+        s[key] = v
+    if payload.get("loglevel") not in ALLOWED["loglevel"]:
+        return None, "loglevel harus warning atau none"
+    s["loglevel"] = payload["loglevel"]
+    if not isinstance(payload.get("notrack"), bool):
+        return None, "notrack harus true/false"
+    s["notrack"] = payload["notrack"]
+    if s["buf_default"] > s["buf_max"]:
+        return None, "buffer default tidak boleh lebih besar dari buffer max"
+    return s, None
 
 
 def collect_stats():
@@ -303,8 +435,10 @@ def collect_stats():
             _session["sample_t"] = now
             _session["sample_in"], _session["sample_out"] = bin_, bout
             save_state()
+        cur = current_settings()
         stats = {
-            "mode": STATE["mode"],
+            "mode": mode_label(cur),
+            "settings": cur,
             "mode_switched_at": STATE["mode_switched_at"],
             "panel_uptime_s": int(now - PANEL_START),
             "drop_total": drop,
@@ -330,71 +464,153 @@ def collect_stats():
     return stats
 
 
-# ---------- switch mode ----------
-def apply_mode(mode, from_ip):
-    """Terapkan mode + restart server + verifikasi. Return (ok, pesan)."""
-    if mode not in MODES:
-        return False, "mode tidak dikenal: %s" % mode
-    with LOCK:
-        old = STATE["mode"]
-        if mode == old and os.path.exists(MODE_PATH):
-            return True, "sudah di mode %s, tidak ada perubahan" % mode
-        cfg = MODES[mode]
-        # 1) mode file (dibaca dnstt-notrack.sh saat server start/stop)
-        with open(MODE_PATH, "w") as f:
-            f.write(mode + "\n")
-        # 2) sysctl: tulis file persist + terapkan live
-        lines = ["%s = %d" % (k, v) for k, v in sorted(cfg["sysctl"].items())]
+# ---------- terapkan Pengaturan Speed ----------
+def _snapshot_files():
+    snap = {}
+    for path in (SYSCTL_CONF, DROPIN_PATH, MODE_PATH, NOTRACK_PATH,
+                 SERVER_CONFIG):
         try:
-            os.makedirs(os.path.dirname(SYSCTL_CONF), exist_ok=True)
-            with open(SYSCTL_CONF, "w") as f:
-                f.write("\n".join(lines) + "\n")
-        except Exception as e:  # noqa: BLE001
-            sys.stderr.write("gagal tulis sysctl conf: %s\n" % e)
-        for k, v in cfg["sysctl"].items():
-            rc, _, err = run(["sysctl", "-w", "%s=%d" % (k, v)])
-            if rc != 0:
-                sys.stderr.write("sysctl %s gagal: %s\n" % (k, err.strip()))
-        # 3) drop-in systemd buat env KCP window
+            with open(path, "rb") as f:
+                snap[path] = f.read()
+        except Exception:  # noqa: BLE001
+            snap[path] = None
+    return snap
+
+
+def _restore_files(snap):
+    for path, data in snap.items():
         try:
-            os.makedirs(DROPIN_DIR, exist_ok=True)
-            with open(DROPIN_PATH, "w") as f:
-                f.write("[Service]\n")
-                if cfg["kcp_window"]:
-                    f.write("Environment=SLOWDNS_KCP_WINDOW=%s\n" % cfg["kcp_window"])
-                else:
-                    f.write("Environment=\n")  # reset: tanpa env KCP (default fork)
+            if data is None:
+                if os.path.exists(path):
+                    os.remove(path)
+            else:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "wb") as f:
+                    f.write(data)
         except Exception as e:  # noqa: BLE001
-            return False, "gagal tulis drop-in systemd: %s" % e
-        run(["systemctl", "daemon-reload"], timeout=20)
-        # 4) catat state + log SEBELUM restart
-        STATE["mode"] = mode
-        STATE["drop_at_mode_switch"] = read_drop()
-        STATE["mode_switched_at"] = int(time.time())
-        STATE["switches"] = (STATE["switches"] + [{
-            "ts": int(time.time()), "from": old, "to": mode, "ip": from_ip,
-        }])[-20:]
-        save_state(force=True)
-        sys.stderr.write("MODE SWITCH %s -> %s dari %s\n" % (old, mode, from_ip))
-        sys.stderr.flush()
-        # 5) restart server (ExecStopPost/Pre mengurus NOTRACK sesuai mode)
-        rc, _, err = run(["systemctl", "restart", "dnstt-server"], timeout=30)
+            sys.stderr.write("rollback %s gagal: %s\n" % (path, e))
+
+
+def _write_settings_files(s, label):
+    """Tulis semua file persist + sysctl live. Return pesan error/None.
+    Config server hanya disentuh kalau loglevel berubah, dan hasil
+    edit divalidasi `xray run -test` SEBELUM menggantikan aslinya."""
+    # 1) sysctl: file persist + terapkan live
+    sc = settings_sysctl(s)
+    lines = ["%s = %d" % (k, v) for k, v in sorted(sc.items())]
+    os.makedirs(os.path.dirname(SYSCTL_CONF), exist_ok=True)
+    with open(SYSCTL_CONF, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    for k, v in sc.items():
+        rc, _, err = run(["sysctl", "-w", "%s=%d" % (k, v)])
         if rc != 0:
-            return False, "restart dnstt-server gagal: %s" % err.strip()
-        # 6) verifikasi: active + dengar UDP 53
-        deadline = time.time() + 15
-        while time.time() < deadline:
-            rc, out, _ = run(["systemctl", "is-active", "dnstt-server"])
-            active = out.strip() == "active"
-            rc2, out2, _ = run(["ss", "-lunp"])
-            listening = any(":53" in ln and "xray-custom" in ln
-                            for ln in out2.splitlines())
-            if active and listening:
-                ensure_acct()
-                return True, "mode %s aktif, server jalan + dengar UDP 53" % mode
-            time.sleep(0.5)
-        return False, ("mode %s diterapkan tapi server belum terverifikasi "
-                       "active/dengar UDP 53 dalam 15 dtk" % mode)
+            sys.stderr.write("sysctl %s gagal: %s\n" % (k, err.strip()))
+    # 2) drop-in systemd buat env KCP window
+    os.makedirs(DROPIN_DIR, exist_ok=True)
+    with open(DROPIN_PATH, "w") as f:
+        f.write("[Service]\n")
+        if s["kcp_window"]:
+            f.write("Environment=SLOWDNS_KCP_WINDOW=%d\n" % s["kcp_window"])
+        else:
+            f.write("Environment=\n")  # reset: default fork
+    # 3) file mode + notrack (dibaca dnstt-notrack.sh saat start/stop)
+    with open(MODE_PATH, "w") as f:
+        f.write(label + "\n")
+    with open(NOTRACK_PATH, "w") as f:
+        f.write("on\n" if s["notrack"] else "off\n")
+    # 4) loglevel di config server (kalau berubah)
+    if read_loglevel() != s["loglevel"]:
+        with open(SERVER_CONFIG) as f:
+            cfg = json.load(f)
+        cfg.setdefault("log", {})["loglevel"] = s["loglevel"]
+        tmp = os.path.join(BASE, ".server-config-test.json")
+        try:
+            with open(tmp, "w") as f:
+                json.dump(cfg, f)
+            os.chmod(tmp, 0o600)
+            rc, _, err = run([XRAY_BIN, "run", "-test", "-config", tmp],
+                             timeout=20)
+            if rc != 0:
+                return "config server hasil edit tidak valid: %s" % err.strip()[-300:]
+            with open(SERVER_CONFIG, "w") as f:
+                json.dump(cfg, f)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+    run(["systemctl", "daemon-reload"], timeout=20)
+    return None
+
+
+def _restart_and_verify():
+    rc, _, err = run(["systemctl", "restart", "dnstt-server"], timeout=30)
+    if rc != 0:
+        return False, "restart dnstt-server gagal: %s" % err.strip()
+    deadline = time.time() + 15
+    while time.time() < deadline:
+        _, out, _ = run(["systemctl", "is-active", "dnstt-server"])
+        _, out2, _ = run(["ss", "-lunp"])
+        listening = any(":53" in ln and "xray-custom" in ln
+                        for ln in out2.splitlines())
+        if out.strip() == "active" and listening:
+            ensure_acct()
+            return True, None
+        time.sleep(0.5)
+    return False, "server belum terverifikasi active/dengar UDP 53 dalam 15 dtk"
+
+
+def apply_settings(s, from_ip):
+    """Terapkan pengaturan + restart + verifikasi + rollback kalau
+    gagal. Return (ok, pesan, label)."""
+    label = mode_label(s)
+    with LOCK:
+        cur = current_settings(force=True)
+        if cur == s:
+            return True, "pengaturan sudah sama, tidak ada perubahan", label
+        snap = _snapshot_files()
+        old_label = mode_label(cur)
+        try:
+            err = _write_settings_files(s, label)
+        except Exception as e:  # noqa: BLE001
+            err = "gagal menulis file pengaturan: %s" % e
+        if err is None:
+            ok, err = _restart_and_verify()
+            if ok:
+                STATE["mode"] = label
+                STATE["settings"] = s
+                STATE["drop_at_mode_switch"] = read_drop()
+                STATE["mode_switched_at"] = int(time.time())
+                STATE["switches"] = (STATE["switches"] + [{
+                    "ts": int(time.time()), "from": old_label, "to": label,
+                    "ip": from_ip, "settings": s,
+                }])[-20:]
+                save_state(force=True)
+                _settings_cache["v"] = None
+                sys.stderr.write(
+                    "SETTINGS APPLY %s -> %s dari %s: %s\n"
+                    % (old_label, label, from_ip, json.dumps(s)))
+                sys.stderr.flush()
+                nama = {"ori": "Mode Ori", "tuning": "Mode Tuning"}.get(
+                    label, "Custom")
+                return True, ("%s aktif, server jalan + dengar UDP 53" % nama), label
+        # gagal: rollback file + sysctl lama + restart sekali lagi
+        sys.stderr.write("SETTINGS APPLY GAGAL (%s), rollback ke %s\n"
+                         % (err, old_label))
+        _restore_files(snap)
+        for k, v in settings_sysctl(cur).items():
+            if v is not None:
+                run(["sysctl", "-w", "%s=%d" % (k, v)])
+        run(["systemctl", "daemon-reload"], timeout=20)
+        ok, _ = _restart_and_verify()
+        _settings_cache["v"] = None
+        return False, ("%s — pengaturan dikembalikan ke sebelumnya%s"
+                       % (err, "" if ok else " (server belum terverifikasi!)")), old_label
+
+
+def apply_mode(mode, from_ip):
+    """Preset Mode Ori/Tuning = bundel Pengaturan Speed."""
+    if mode not in PRESETS:
+        return False, "mode tidak dikenal: %s" % mode, STATE.get("mode", "custom")
+    return apply_settings(dict(PRESETS[mode]), from_ip)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -435,6 +651,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_body(200, json.dumps(info), "application/json")
         elif u.path == "/api/stats":
             self.send_body(200, json.dumps(collect_stats()), "application/json")
+        elif u.path == "/api/settings":
+            cur = current_settings(force=True)
+            self.send_body(200, json.dumps({
+                "settings": cur, "mode": mode_label(cur),
+                "presets": PRESETS, "allowed": ALLOWED,
+            }), "application/json")
         elif u.path == "/qr":
             text = parse_qs(u.query).get("text", [""])[0]
             if not text.startswith("vless://") or len(text) > 600:
@@ -450,29 +672,48 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         u = urlparse(self.path)
-        if u.path == "/api/mode":
+        if u.path in ("/api/mode", "/api/settings"):
             try:
                 length = int(self.headers.get("Content-Length", "0"))
                 body = self.rfile.read(min(length, 4096)) if length > 0 else b"{}"
-                mode = json.loads(body or b"{}").get("mode", "")
+                payload = json.loads(body or b"{}")
             except Exception:  # noqa: BLE001
                 return self.send_body(400, json.dumps(
                     {"ok": False, "pesan": "body JSON tidak valid"}),
                     "application/json")
-            ok, pesan = apply_mode(mode, self.client_address[0])
+            if u.path == "/api/mode":
+                ok, pesan, label = apply_mode(payload.get("mode", ""),
+                                              self.client_address[0])
+            else:
+                s, err = validate_settings(payload.get("settings", payload))
+                if err:
+                    return self.send_body(400, json.dumps(
+                        {"ok": False, "pesan": err}), "application/json")
+                ok, pesan, label = apply_settings(s, self.client_address[0])
+            cur = current_settings(force=True)
             self.send_body(200 if ok else 500, json.dumps(
-                {"ok": ok, "mode": STATE["mode"], "pesan": pesan}),
+                {"ok": ok, "mode": label, "pesan": pesan, "settings": cur}),
                 "application/json")
         else:
             self.send_body(404, "tidak ditemukan", "text/plain")
 
 
 def main():
-    # pastikan mode file + rule accounting ada sejak panel nyala
+    # pastikan mode file + notrack file + rule accounting ada sejak
+    # panel nyala (instalasi lama belum punya file notrack: turunkan
+    # dari mode lama, tanpa mengubah perilaku efektif apa pun)
     try:
         if not os.path.exists(MODE_PATH):
             with open(MODE_PATH, "w") as f:
                 f.write(STATE["mode"] + "\n")
+        if not os.path.exists(NOTRACK_PATH):
+            try:
+                with open(MODE_PATH) as f:
+                    mode_now = f.read().strip()
+            except Exception:  # noqa: BLE001
+                mode_now = STATE["mode"]
+            with open(NOTRACK_PATH, "w") as f:
+                f.write("off\n" if mode_now == "ori" else "on\n")
     except Exception as e:  # noqa: BLE001
         sys.stderr.write("gagal tulis mode file: %s\n" % e)
     ensure_acct()

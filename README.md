@@ -89,7 +89,7 @@ Panel sengaja terbuka tanpa password (biar tidak repot lupa).
 Konsekuensinya: siapa pun yang tahu URL panel bisa membuat config
 dan memakai server kamu — jangan sebarkan URL-nya sembarangan.
 
-## Monitoring + Mode Ori/Tuning
+## Monitoring + Mode Ori/Tuning + Pengaturan Speed
 
 Di bagian atas panel ada **Monitoring Server** (update otomatis
 tiap 4 detik) buat mantau dari jauh:
@@ -116,11 +116,39 @@ Dua tombol mode di bawahnya:
 Ganti mode menerapkan sysctl + drop-in systemd lalu me-restart
 `dnstt-server` sebentar (koneksi HP putus sesaat, nyambung lagi
 sendiri) dan memverifikasi server dengar UDP 53 lagi. Mode
-terpilih disimpan dan bertahan sesudah reboot. Panel jalan
-sebagai root buat keperluan ini (sysctl/systemctl/iptables),
-dengan `ProtectSystem=full` + `ReadWritePaths` sempit di unit-nya.
+terpilih disimpan dan bertahan sesudah reboot.
+
+Di bawahnya ada **Pengaturan Speed**: semua setelan server yang
+bisa bikin kenceng/lemot, buat diutak-atik sendiri cari yang
+paling pas. Yang angka pakai angka/slider, yang hidup/mati pakai
+tombol:
+
+| Pengaturan | Pilihan | Catatan |
+|---|---|---|
+| KCP Window | Default fork / 128–512 (langkah 32) | Satu-satunya knob di dalam core DNSTT. Besar = data meluncur banyak tapi antrian panjang; kecil = responsif |
+| Buffer UDP Max | 1–32 MiB | `rmem/wmem_max`. Kecil = paket kebuang pas burst; besar = antrian/delay |
+| Buffer UDP Default | 208 KiB–2 MiB | `rmem/wmem_default`, langsung kepakai socket server |
+| NOTRACK UDP 53 | HIDUP/MATI | Bypass conntrack kernel |
+| Log Server | warning / none | None hemat CPU log, tapi stream monitoring jadi 0 |
+| Antrian Terima Kernel | 1000–30000 | `netdev_max_backlog` |
+| Timeout Conntrack UDP | 30–300 detik | Cuma berpengaruh saat NOTRACK mati |
+
+Kontrol selalu menampilkan nilai yang **benar-benar aktif**.
+Pencet **Terapkan** buat memasang: panel menulis sysctl.d +
+drop-in systemd + file mode/notrack (+ loglevel config server,
+divalidasi `xray run -test` dulu), me-restart `dnstt-server`,
+memverifikasi dengar UDP 53, dan rollback ke pengaturan
+sebelumnya kalau gagal. Nilai custom bertahan sesudah reboot.
+Kalau nilainya tidak cocok preset Ori maupun Tuning, label
+modenya **Custom**. Catatan jujur: MTU/interval/pacing/nodelay
+tidak ada knob-nya di core fork (sudah dibedah) — di atas itu
+semua yang nyata bisa diatur.
+
+Panel jalan sebagai root buat keperluan ini
+(sysctl/systemctl/iptables/edit config), dengan
+`ProtectSystem=full` + `ReadWritePaths` sempit di unit-nya.
 Karena panel terbuka tanpa login, siapa pun yang tahu URL-nya
-juga bisa ganti mode — switch-nya POST-only dan selalu di-log
+juga bisa ganti mode/pengaturan — POST-only dan selalu di-log
 ke journal `dnstt-panel`.
 
 ## Cek status

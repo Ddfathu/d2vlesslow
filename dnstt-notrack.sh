@@ -4,12 +4,17 @@
 # tabel conntrack cepat penuh dan paket mulai dibuang.
 # Interface + IP utama dideteksi otomatis dari default route.
 #
-# Mode server dibaca dari /opt/dnstt-panel/mode (ditulis panel):
-#   tuning (default) = NOTRACK dipasang
-#   ori              = NOTRACK dilepas (setelan sebelum tuning)
+# Hidup/mati NOTRACK dibaca dari /opt/dnstt-panel/notrack
+# (on/off, ditulis panel Pengaturan Speed). Instalasi lama yang
+# belum punya file itu: jatuh ke /opt/dnstt-panel/mode
+# (ori = mati, selain itu hidup).
 action="${1:-start}"
 marker="dnstt-server"
-mode="$(cat /opt/dnstt-panel/mode 2>/dev/null || echo tuning)"
+notrack="$(cat /opt/dnstt-panel/notrack 2>/dev/null || true)"
+if [ -z "$notrack" ]; then
+  mode="$(cat /opt/dnstt-panel/mode 2>/dev/null || echo tuning)"
+  [ "$mode" = ori ] && notrack=off || notrack=on
+fi
 
 delete_marker() {
   # Hapus SEMUA rule ber-comment marker di satu chain raw, termasuk
@@ -23,7 +28,7 @@ delete_marker() {
       done
 }
 
-if [ "$action" = stop ] || [ "$mode" = ori ]; then
+if [ "$action" = stop ] || [ "$notrack" = off ]; then
   delete_marker PREROUTING
   delete_marker OUTPUT
   exit 0

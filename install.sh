@@ -55,9 +55,11 @@ sed -e "s/__DOMAIN__/$DOMAIN/g" -e "s/__UUID__/$UUID/g" \
   panel-config.template.json > /opt/dnstt-panel/config.json
 chmod 600 /opt/dnstt-panel/config.json
 # Mode awal: Tuning (buffer besar + KCP window 512 + NOTRACK).
-# Panel bisa menggantinya ke Mode Ori dari UI; file ini yang dibaca
-# dnstt-notrack.sh, drop-in di bawah yang mengatur env KCP window.
+# Panel bisa menggantinya (Mode Ori / Custom) dari Pengaturan
+# Speed di UI; file notrack yang dibaca dnstt-notrack.sh,
+# drop-in di bawah yang mengatur env KCP window.
 echo tuning > /opt/dnstt-panel/mode
+echo on > /opt/dnstt-panel/notrack
 mkdir -p /etc/systemd/system/dnstt-server.service.d
 printf '[Service]\nEnvironment=SLOWDNS_KCP_WINDOW=512\n' \
   > /etc/systemd/system/dnstt-server.service.d/10-d2vlesslow-mode.conf

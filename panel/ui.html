@@ -37,6 +37,21 @@ border:2px solid #26303d}
 .modebtns button:disabled{opacity:.55}
 .big{font-size:17px}
 .warn{color:#f5c542}.bad{color:#ff7b72}.good{color:#3fb68b}
+.ctl{padding:12px 0;border-bottom:1px dashed #26303d}
+.ctl:last-of-type{border-bottom:0}
+.ctl .t{font-size:14px;font-weight:600;display:flex;justify-content:space-between;gap:10px}
+.ctl .t .val{color:#3fb68b;text-align:right}
+.ctl .d{font-size:12px;color:#8b98a5;line-height:1.5;margin:4px 0 8px}
+.ctl select{padding:10px}
+input[type=range]{width:100%;accent-color:#00a884;height:34px}
+input[type=range]:disabled{opacity:.35}
+.tgl{display:flex;gap:8px}
+.tgl button{flex:1;padding:12px 8px;background:#26303d;color:#8b98a5;border:2px solid #26303d}
+.tgl button.on{background:#00a884;color:#fff;border-color:#00a884}
+.tgl button:disabled{opacity:.55}
+#applyBtn{width:100%;padding:15px;font-size:16px;margin-top:14px}
+#applyBtn:disabled{opacity:.55}
+#speedStatus{font-size:13px;margin-top:10px;line-height:1.5}
 </style></head><body>
 <div class="wrap">
 <header>
@@ -67,8 +82,112 @@ border:2px solid #26303d}
   <p class="hint" id="modeHint"><b>Mode Tuning</b> = buffer UDP kernel besar +
   KCP window 512 + NOTRACK (anti paket kebuang).
   <b>Mode Ori</b> = setelan sebelum tuning (buffer bawaan, tanpa KCP window,
-  tanpa NOTRACK). Ganti mode me-restart server sebentar — koneksi HP putus
+  tanpa NOTRACK). <b>Custom</b> = campuranmu sendiri dari Pengaturan Speed
+  di bawah. Ganti mode me-restart server sebentar — koneksi HP putus
   sesaat lalu nyambung lagi sendiri.</p>
+</div>
+
+<div class="card"><h2>⚙️ Pengaturan Speed</h2>
+  <p class="hint" style="margin:0 0 4px">Semua setelan server yang bisa bikin
+  kenceng/lemot, buat kamu utak-atik cari yang paling pas. Yang angka pakai
+  angka, yang hidup/mati pakai tombol. Pencet <b>Terapkan</b> buat memasang —
+  server di-restart sebentar. Mode aktif sekarang: <b id="speedMode">…</b></p>
+
+  <div class="ctl">
+    <div class="t"><span>KCP Window</span><span class="val" id="kcpVal">…</span></div>
+    <p class="d">Satu-satunya knob di dalam core DNSTT (128–512). Makin besar =
+    makin banyak data meluncur sekaligus, tapi antrian di jalur DNS makin
+    panjang dan bisa kerasa berat. Makin kecil = lebih responsif, bulk bisa
+    lebih pelan. Default fork = nilai bawaan core-nya.</p>
+    <div class="tgl">
+      <button id="kcpDefault">Default fork</button>
+      <button id="kcpCustom">Atur sendiri</button>
+    </div>
+    <input type="range" id="kcpRange" min="128" max="512" step="32" value="256">
+  </div>
+
+  <div class="ctl">
+    <div class="t"><span>Buffer UDP Max</span><span class="val" id="bufMaxVal">…</span></div>
+    <p class="d">Batas buffer terima/kirim UDP kernel (rmem/wmem max).
+    Terlalu kecil = paket kebuang pas burst (counter RcvbufErrors naik).
+    Terlalu besar = antrian panjang, delay naik.</p>
+    <select id="bufMax">
+      <option value="1048576">1 MiB</option>
+      <option value="2097152">2 MiB</option>
+      <option value="4194304">4 MiB (bawaan Ubuntu)</option>
+      <option value="8388608">8 MiB</option>
+      <option value="16777216">16 MiB</option>
+      <option value="33554432">32 MiB</option>
+    </select>
+  </div>
+
+  <div class="ctl">
+    <div class="t"><span>Buffer UDP Default</span><span class="val" id="bufDefVal">…</span></div>
+    <p class="d">Buffer awal socket server (rmem/wmem default). Ini yang
+    langsung kepakai socket DNSTT. Kecil = responsif tapi gampang kebuang
+    pas rame; besar = tahan burst tapi antrian lebih panjang.</p>
+    <select id="bufDefault">
+      <option value="212992">208 KiB (bawaan Ubuntu)</option>
+      <option value="524288">512 KiB</option>
+      <option value="1048576">1 MiB</option>
+      <option value="2097152">2 MiB</option>
+    </select>
+  </div>
+
+  <div class="ctl">
+    <div class="t"><span>NOTRACK UDP 53</span><span class="val" id="notrackVal">…</span></div>
+    <p class="d">Hidup = paket DNS bypass tabel conntrack kernel (anti tabel
+    penuh, CPU lebih ringan). Mati = setelan ori, paket dilacak conntrack
+    seperti biasa.</p>
+    <div class="tgl">
+      <button id="notrackOn">HIDUP</button>
+      <button id="notrackOff">MATI</button>
+    </div>
+  </div>
+
+  <div class="ctl">
+    <div class="t"><span>Log Server</span><span class="val" id="logVal">…</span></div>
+    <p class="d">Warning = log normal (koneksi tercatat, stream di monitoring
+    kehitung). None = log dimatikan, hemat CPU/disk dikit, tapi stream
+    semenit terakhir di monitoring jadi 0.</p>
+    <div class="tgl">
+      <button id="logWarning">Warning</button>
+      <button id="logNone">None (hemat)</button>
+    </div>
+  </div>
+
+  <div class="ctl">
+    <div class="t"><span>Antrian Terima Kernel (backlog)</span><span class="val" id="backlogVal">…</span></div>
+    <p class="d">netdev_max_backlog: antrian paket masuk sebelum diproses
+    kernel. Lebih besar = tahan burst resolver, tapi antrian panjang bisa
+    nambah delay.</p>
+    <select id="backlog">
+      <option value="1000">1000 (bawaan)</option>
+      <option value="5000">5000</option>
+      <option value="10000">10000</option>
+      <option value="30000">30000</option>
+    </select>
+  </div>
+
+  <div class="ctl">
+    <div class="t"><span>Timeout Conntrack UDP</span><span class="val" id="ctVal">…</span></div>
+    <p class="d">Berapa lama kernel mengingat aliran UDP (detik). Cuma
+    berpengaruh kalau NOTRACK mati. Lebih lama = tabel conntrack lebih
+    penuh; lebih singkat = aliran cepat dilupakan.</p>
+    <select id="ctTimeout">
+      <option value="30">30 detik</option>
+      <option value="60">60 detik</option>
+      <option value="120">120 detik (bawaan)</option>
+      <option value="180">180 detik</option>
+      <option value="300">300 detik</option>
+    </select>
+  </div>
+
+  <button id="applyBtn">Terapkan Pengaturan</button>
+  <p id="speedStatus"></p>
+  <p class="hint">Catatan jujur: di dalam core DNSTT cuma KCP window yang bisa
+  diatur — MTU, interval, pacing, nodelay tidak ada knob-nya (sudah dibedah).
+  Sisanya di atas adalah knob kernel/Xray di sekelilingnya.</p>
 </div>
 
 <div class="card"><h2>Info Server</h2>
@@ -225,8 +344,10 @@ async function pollStats(){
     const srv = s.server || {};
     $('stServer').innerHTML = srv.active
       ? '<span class="good">🟢 Aktif</span> · Mode ' +
-        (s.mode === 'tuning' ? 'Tuning' : 'Ori')
+        (s.mode === 'tuning' ? 'Tuning' : s.mode === 'ori' ? 'Ori' : 'Custom')
       : '<span class="bad">🔴 Tidak aktif</span>';
+    $('speedMode').textContent =
+      s.mode === 'tuning' ? 'Tuning' : s.mode === 'ori' ? 'Ori' : 'Custom';
     $('infoStatus').textContent = srv.active ? '🟢 Aktif' : '🔴 Tidak aktif';
     $('stUptime').textContent = fmtDur(srv.uptime_s);
     $('stConn').textContent = srv.tcp_established === null ||
@@ -269,6 +390,117 @@ async function switchMode(mode){
   } catch(e){ toast('✗ Gagal ganti mode: ' + e); }
   switching = false;
   pollStats();
+  loadSettings();
+}
+
+// ---------- Pengaturan Speed ----------
+let activeSettings = null, applying = false;
+const ctl = {kcpDefault: true, notrack: false, loglevel: 'warning'};
+function readControls(){
+  return {
+    kcp_window: ctl.kcpDefault ? null : parseInt($('kcpRange').value, 10),
+    buf_max: parseInt($('bufMax').value, 10),
+    buf_default: parseInt($('bufDefault').value, 10),
+    notrack: ctl.notrack,
+    loglevel: ctl.loglevel,
+    backlog: parseInt($('backlog').value, 10),
+    ct_timeout: parseInt($('ctTimeout').value, 10)
+  };
+}
+function sameSettings(a, b){
+  if (!a || !b) return false;
+  return ['kcp_window','buf_max','buf_default','notrack','loglevel',
+          'backlog','ct_timeout'].every(k => a[k] === b[k]);
+}
+function fmtMiB(n){
+  if (n === 212992) return '208 KiB';
+  return (n / 1048576) + ' MiB';
+}
+function paintControls(){
+  const s = readControls();
+  $('kcpDefault').className = ctl.kcpDefault ? 'on' : '';
+  $('kcpCustom').className = ctl.kcpDefault ? '' : 'on';
+  $('kcpRange').disabled = ctl.kcpDefault || applying;
+  $('kcpVal').textContent = ctl.kcpDefault ? 'Default fork' : s.kcp_window;
+  $('bufMaxVal').textContent = fmtMiB(s.buf_max);
+  $('bufDefVal').textContent = fmtMiB(s.buf_default);
+  $('notrackOn').className = ctl.notrack ? 'on' : '';
+  $('notrackOff').className = ctl.notrack ? '' : 'on';
+  $('notrackVal').textContent = ctl.notrack ? 'HIDUP' : 'MATI';
+  $('logWarning').className = ctl.loglevel === 'warning' ? 'on' : '';
+  $('logNone').className = ctl.loglevel === 'none' ? 'on' : '';
+  $('logVal').textContent = ctl.loglevel;
+  $('backlogVal').textContent = s.backlog;
+  $('ctVal').textContent = s.ct_timeout + ' detik';
+  const dirty = activeSettings && !sameSettings(s, activeSettings);
+  $('applyBtn').disabled = applying || !dirty;
+  $('applyBtn').textContent = applying ? 'Menerapkan…'
+    : dirty ? 'Terapkan Pengaturan (belum diterapkan)'
+    : 'Terapkan Pengaturan';
+  for (const id of ['kcpDefault','kcpCustom','notrackOn','notrackOff',
+                    'logWarning','logNone','bufMax','bufDefault',
+                    'backlog','ctTimeout'])
+    $(id).disabled = applying;
+}
+function setControls(s){
+  activeSettings = s;
+  ctl.kcpDefault = s.kcp_window === null || s.kcp_window === undefined;
+  if (!ctl.kcpDefault) $('kcpRange').value = s.kcp_window;
+  ctl.notrack = !!s.notrack;
+  ctl.loglevel = s.loglevel || 'warning';
+  $('bufMax').value = String(s.buf_max);
+  $('bufDefault').value = String(s.buf_default);
+  $('backlog').value = String(s.backlog);
+  $('ctTimeout').value = String(s.ct_timeout);
+  paintControls();
+}
+async function loadSettings(){
+  try {
+    const r = await fetch('/api/settings');
+    if (!r.ok) return;
+    const j = await r.json();
+    setControls(j.settings);
+  } catch(e){ /* coba lagi nanti */ }
+}
+async function applySettings(){
+  if (applying) return;
+  const s = readControls();
+  if (s.buf_default > s.buf_max){
+    toast('✗ Buffer default tidak boleh lebih besar dari buffer max');
+    return;
+  }
+  if (!confirm('Terapkan pengaturan ini? Server di-restart sebentar, ' +
+               'koneksi HP putus sesaat lalu nyambung lagi.')) return;
+  applying = true; paintControls();
+  $('speedStatus').textContent = 'Menerapkan… server lagi di-restart.';
+  try {
+    const r = await fetch('/api/settings', {method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({settings: s})});
+    const j = await r.json();
+    $('speedStatus').innerHTML = (j.ok ? '✓ ' : '✗ ') + j.pesan;
+    $('speedStatus').className = j.ok ? 'good' : 'bad';
+    toast(j.ok ? '✓ ' + j.pesan : '✗ ' + j.pesan);
+    if (j.settings) setControls(j.settings);
+  } catch(e){
+    $('speedStatus').textContent = '✗ Gagal menerapkan: ' + e;
+    $('speedStatus').className = 'bad';
+  }
+  applying = false; paintControls();
+  pollStats();
+}
+function initSpeedControls(){
+  $('kcpDefault').onclick = () => { ctl.kcpDefault = true; paintControls(); };
+  $('kcpCustom').onclick = () => { ctl.kcpDefault = false; paintControls(); };
+  $('kcpRange').addEventListener('input', paintControls);
+  $('notrackOn').onclick = () => { ctl.notrack = true; paintControls(); };
+  $('notrackOff').onclick = () => { ctl.notrack = false; paintControls(); };
+  $('logWarning').onclick = () => { ctl.loglevel = 'warning'; paintControls(); };
+  $('logNone').onclick = () => { ctl.loglevel = 'none'; paintControls(); };
+  for (const id of ['bufMax','bufDefault','backlog','ctTimeout'])
+    $(id).addEventListener('input', paintControls);
+  $('applyBtn').onclick = applySettings;
+  loadSettings();
 }
 async function init(){
   const r = await fetch('/api/info');
@@ -304,6 +536,7 @@ async function init(){
   refresh();
   $('modeOri').onclick = () => switchMode('ori');
   $('modeTuning').onclick = () => switchMode('tuning');
+  initSpeedControls();
   pollStats();
   setInterval(pollStats, 4000);
 }
