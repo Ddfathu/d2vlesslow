@@ -30,9 +30,18 @@ Installer akan:
 2. Membuat config server di `/usr/local/etc/dnstt-server/config.json`
    (UUID dibuatkan acak kalau tidak diisi lewat `UUID=...`)
 3. Memasang panel di `/opt/dnstt-panel/` (config `chmod 600`)
-4. Menyalakan service `dnstt-server` (UDP 53) dan `dnstt-panel`
+4. **Membebaskan UDP 53 otomatis**: kalau port itu lagi dipakai
+   layanan DNS lain, installer mematikannya sebelum server jalan —
+   stub listener `systemd-resolved` dimatikan (drop-in
+   `DNSStubListener=no`, `/etc/resolv.conf` diarahkan ulang biar
+   resolusi sistem tetap jalan), `dnsmasq`/`bind9`/`named`/`slowdns`
+   lama di-stop + disable, dan proses lain yang masih memegang
+   UDP 53 dimatikan paksa sesudah peringatan jelas di output.
+   **TCP 53 tidak disentuh** — dropbear/SSH di TCP 53 tetap hidup,
+   DNSTT hanya butuh UDP-nya.
+5. Menyalakan service `dnstt-server` (UDP 53) dan `dnstt-panel`
    (TCP 2053, bisa diganti lewat `PANEL_PORT=...`)
-5. Menampilkan URL panel + UUID server
+6. Menampilkan URL panel + UUID server
 
 ## Delegasi DNS (wajib)
 
