@@ -13,7 +13,8 @@ plus panel web buat generator config yang tinggal dipasang ke APK kamu.
 | `panel-config.template.json` | Template config panel |
 | `panel/` | Panel web (Python stdlib + segno vendored buat QR) |
 | `dnstt-server.service` / `dnstt-panel.service` | Unit systemd |
-| `dnstt-notrack.sh` | Bypass conntrack UDP 53 (anti tabel penuh) |
+| `dnstt-notrack.sh` | Bypass conntrack UDP 53 (anti tabel penuh, Mode Tuning) |
+| `dnstt-acct.sh` | Rule counter trafik UDP 53 buat monitoring panel |
 
 ## Instalasi
 
@@ -46,9 +47,12 @@ Installer akan:
    menaikkan, nilai yang sudah lebih tinggi tidak diturunkan, dan
    kalau `sysctl` tidak ada installer cukup memberi peringatan lalu
    lanjut.
-6. Menyalakan service `dnstt-server` (UDP 53) dan `dnstt-panel`
-   (TCP 2053, bisa diganti lewat `PANEL_PORT=...`)
-7. Menampilkan URL panel + UUID server
+6. Memasang rule accounting trafik UDP 53 (counter iptables buat
+   statistik pemakaian di panel; tidak mengganggu NOTRACK)
+7. Menyalakan service `dnstt-server` (UDP 53) dan `dnstt-panel`
+   (TCP 2053, bisa diganti lewat `PANEL_PORT=...`), mode awal
+   **Mode Tuning**
+8. Menampilkan URL panel + UUID server
 
 ## Delegasi DNS (wajib)
 
@@ -84,6 +88,40 @@ besar, tipe eksotis kadang lolos saringan operator), resolver
 Panel sengaja terbuka tanpa password (biar tidak repot lupa).
 Konsekuensinya: siapa pun yang tahu URL panel bisa membuat config
 dan memakai server kamu — jangan sebarkan URL-nya sembarangan.
+
+## Monitoring + Mode Ori/Tuning
+
+Di bagian atas panel ada **Monitoring Server** (update otomatis
+tiap 4 detik) buat mantau dari jauh:
+
+- Status + uptime server, koneksi TCP aktif (perkiraan: socket TCP
+  server ke internet alias stream tunnel; jumlah HP tidak bisa
+  diketahui pasti karena query datang lewat resolver operator)
+- Pemakaian tunnel: download ke HP, upload dari HP, total
+  (MB/GB), dan kecepatan sekarang — dihitung dari counter
+  iptables UDP 53, totalnya diakumulasi di
+  `/opt/dnstt-panel/state.json` biar tahan restart
+- Paket kebuang kernel (`RcvbufErrors`): total, nambah sejak
+  panel nyala, dan nambah sejak ganti mode — kalau angkanya
+  berhenti nambah, buffer-nya sudah cukup
+
+Dua tombol mode di bawahnya:
+
+- **Mode Tuning** (bawaan): buffer UDP kernel besar
+  (rmem/wmem max 16 MiB, default 1 MiB), `SLOWDNS_KCP_WINDOW=512`,
+  NOTRACK UDP 53 — anti paket kebuang.
+- **Mode Ori**: setelan sebelum tuning (max 4 MiB, default
+  212992), tanpa env KCP window, tanpa NOTRACK.
+
+Ganti mode menerapkan sysctl + drop-in systemd lalu me-restart
+`dnstt-server` sebentar (koneksi HP putus sesaat, nyambung lagi
+sendiri) dan memverifikasi server dengar UDP 53 lagi. Mode
+terpilih disimpan dan bertahan sesudah reboot. Panel jalan
+sebagai root buat keperluan ini (sysctl/systemctl/iptables),
+dengan `ProtectSystem=full` + `ReadWritePaths` sempit di unit-nya.
+Karena panel terbuka tanpa login, siapa pun yang tahu URL-nya
+juga bisa ganti mode — switch-nya POST-only dan selalu di-log
+ke journal `dnstt-panel`.
 
 ## Cek status
 

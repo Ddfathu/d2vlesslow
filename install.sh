@@ -35,6 +35,7 @@ fi
 echo "== Pasang binary server =="
 install -m 0755 xray-custom /usr/local/bin/xray-custom
 install -m 0755 dnstt-notrack.sh /usr/local/bin/dnstt-notrack.sh
+install -m 0755 dnstt-acct.sh /usr/local/bin/dnstt-acct.sh
 
 echo "== Config server DNSTT =="
 mkdir -p /usr/local/etc/dnstt-server
@@ -53,6 +54,13 @@ sed -e "s/__DOMAIN__/$DOMAIN/g" -e "s/__UUID__/$UUID/g" \
     -e "s/__PANEL_PORT__/$PANEL_PORT/g" \
   panel-config.template.json > /opt/dnstt-panel/config.json
 chmod 600 /opt/dnstt-panel/config.json
+# Mode awal: Tuning (buffer besar + KCP window 512 + NOTRACK).
+# Panel bisa menggantinya ke Mode Ori dari UI; file ini yang dibaca
+# dnstt-notrack.sh, drop-in di bawah yang mengatur env KCP window.
+echo tuning > /opt/dnstt-panel/mode
+mkdir -p /etc/systemd/system/dnstt-server.service.d
+printf '[Service]\nEnvironment=SLOWDNS_KCP_WINDOW=512\n' \
+  > /etc/systemd/system/dnstt-server.service.d/10-d2vlesslow-mode.conf
 
 echo "== Bebaskan UDP 53 =="
 # Server DNSTT wajib pegang UDP 53. Kalau sudah ada layanan DNS lain
@@ -221,6 +229,13 @@ tuning_buffer_udp() {
 }
 tuning_buffer_udp
 # === END tuning-buffer-udp ===
+
+echo "== Accounting trafik UDP 53 (monitoring panel) =="
+# Rule counter mangle buat statistik pemakaian di panel. Idempotent,
+# tidak mengganggu NOTRACK, jalan di Mode Ori maupun Tuning.
+# (Juga dipasang ulang tiap dnstt-server start lewat ExecStartPre.)
+/usr/local/bin/dnstt-acct.sh start || \
+  echo "PERINGATAN: gagal pasang rule accounting — monitoring pemakaian mungkin kosong, instalasi lanjut."
 
 echo "== Service systemd =="
 install -m 0644 dnstt-server.service /etc/systemd/system/dnstt-server.service

@@ -30,11 +30,46 @@ button:active{transform:scale(.98)}
 .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(80px);background:#00a884;
 color:#fff;padding:11px 20px;border-radius:999px;font-size:14px;font-weight:600;transition:transform .25s;z-index:9}
 .toast.show{transform:translateX(-50%) translateY(0)}
+.modebtns{display:flex;gap:8px;margin:4px 0 6px}
+.modebtns button{flex:1;padding:14px 8px;font-size:15px;background:#26303d;color:#8b98a5;
+border:2px solid #26303d}
+.modebtns button.on{background:#00a884;color:#fff;border-color:#00a884}
+.modebtns button:disabled{opacity:.55}
+.big{font-size:17px}
+.warn{color:#f5c542}.bad{color:#ff7b72}.good{color:#3fb68b}
 </style></head><body>
 <div class="wrap">
 <header>
   <div><h1>🌐 DNSTT Panel</h1><p class="sub">Generator config buat APK kamu</p></div>
 </header>
+
+<div class="card"><h2>📊 Monitoring Server</h2>
+  <div class="row"><span class="k">Status server</span><span class="v" id="stServer">memuat…</span></div>
+  <div class="row"><span class="k">Uptime server</span><span class="v" id="stUptime">…</span></div>
+  <div class="row"><span class="k">Koneksi TCP aktif (perkiraan)</span><span class="v big" id="stConn">…</span></div>
+  <div class="row"><span class="k">Stream baru (1 menit terakhir)</span><span class="v" id="stStreams">…</span></div>
+  <div class="row"><span class="k">⬇ Download ke HP (total)</span><span class="v big" id="stDown">…</span></div>
+  <div class="row"><span class="k">⬆ Upload dari HP (total)</span><span class="v big" id="stUp">…</span></div>
+  <div class="row"><span class="k">Total pemakaian tunnel</span><span class="v" id="stTotal">…</span></div>
+  <div class="row"><span class="k">Kecepatan sekarang</span><span class="v" id="stRate">…</span></div>
+  <div class="row"><span class="k">Paket kebuang kernel (RcvbufErrors)</span><span class="v" id="stDrop">…</span></div>
+  <div class="row"><span class="k">…nambah sejak panel nyala</span><span class="v" id="stDropPanel">…</span></div>
+  <div class="row"><span class="k">…nambah sejak ganti mode</span><span class="v" id="stDropMode">…</span></div>
+  <p class="hint">Angka diperbarui otomatis tiap 4 detik. Pemakaian dihitung dari
+  trafik UDP 53 server ini. Koneksi = socket TCP server ke internet (stream tunnel);
+  jumlah HP yang konek tidak bisa diketahui pasti karena query datang lewat
+  resolver operator.</p>
+  <label>Mode server</label>
+  <div class="modebtns">
+    <button id="modeOri">Mode Ori</button>
+    <button id="modeTuning">Mode Tuning ✓</button>
+  </div>
+  <p class="hint" id="modeHint"><b>Mode Tuning</b> = buffer UDP kernel besar +
+  KCP window 512 + NOTRACK (anti paket kebuang).
+  <b>Mode Ori</b> = setelan sebelum tuning (buffer bawaan, tanpa KCP window,
+  tanpa NOTRACK). Ganti mode me-restart server sebentar — koneksi HP putus
+  sesaat lalu nyambung lagi sendiri.</p>
+</div>
 
 <div class="card"><h2>Info Server</h2>
   <div class="row"><span class="k">Domain (NS)</span><span class="v" id="infoDomain">…</span></div>
@@ -155,6 +190,86 @@ function refresh(){
       'operator kamu. Link di atas tidak perlu, aplikasi mendeteksinya sendiri.'
     : 'Siap dipakai sebagai config client Xray/fork core (SOCKS di 127.0.0.1:10808).';
 }
+function fmtBytes(n){
+  if (n === null || n === undefined) return '…';
+  const u = ['B','KB','MB','GB','TB']; let i = 0;
+  while (n >= 1024 && i < u.length - 1){ n /= 1024; i++; }
+  return (i === 0 ? n : n.toFixed(2)) + ' ' + u[i];
+}
+function fmtNum(n){
+  if (n === null || n === undefined) return '…';
+  return n.toLocaleString('id-ID');
+}
+function fmtDur(s){
+  if (s === null || s === undefined) return '…';
+  const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600),
+        m = Math.floor(s % 3600 / 60), dtk = s % 60;
+  return (d ? d + ' hari ' : '') + (h ? h + ' jam ' : '') +
+         (m ? m + ' mnt ' : '') + dtk + ' dtk';
+}
+let curMode = null, switching = false;
+function paintMode(){
+  const ori = $('modeOri'), tun = $('modeTuning');
+  ori.className = curMode === 'ori' ? 'on' : '';
+  tun.className = curMode === 'tuning' ? 'on' : '';
+  ori.textContent = 'Mode Ori' + (curMode === 'ori' ? ' ✓' : '');
+  tun.textContent = 'Mode Tuning' + (curMode === 'tuning' ? ' ✓' : '');
+  ori.disabled = tun.disabled = switching;
+}
+async function pollStats(){
+  try {
+    const r = await fetch('/api/stats');
+    if (!r.ok) return;
+    const s = await r.json();
+    curMode = s.mode; paintMode();
+    const srv = s.server || {};
+    $('stServer').innerHTML = srv.active
+      ? '<span class="good">🟢 Aktif</span> · Mode ' +
+        (s.mode === 'tuning' ? 'Tuning' : 'Ori')
+      : '<span class="bad">🔴 Tidak aktif</span>';
+    $('infoStatus').textContent = srv.active ? '🟢 Aktif' : '🔴 Tidak aktif';
+    $('stUptime').textContent = fmtDur(srv.uptime_s);
+    $('stConn').textContent = srv.tcp_established === null ||
+      srv.tcp_established === undefined ? '…' : srv.tcp_established;
+    $('stStreams').textContent = srv.streams_1m === null ||
+      srv.streams_1m === undefined ? '…' : srv.streams_1m;
+    const t = s.traffic || {};
+    $('stDown').textContent = fmtBytes(t.out_total) +
+      (t.out_session !== null && t.out_session !== undefined
+        ? '  (sesi ini ' + fmtBytes(t.out_session) + ')' : '');
+    $('stUp').textContent = fmtBytes(t.in_total) +
+      (t.in_session !== null && t.in_session !== undefined
+        ? '  (sesi ini ' + fmtBytes(t.in_session) + ')' : '');
+    $('stTotal').textContent = fmtBytes((t.in_total || 0) + (t.out_total || 0));
+    $('stRate').textContent = '⬇ ' + fmtBytes(Math.round(t.rate_out || 0)) +
+      '/dtk · ⬆ ' + fmtBytes(Math.round(t.rate_in || 0)) + '/dtk';
+    $('stDrop').textContent = fmtNum(s.drop_total);
+    const dp = $('stDropPanel'), dm = $('stDropMode');
+    dp.textContent = s.drop_since_panel === null ? '…' :
+      '+' + fmtNum(s.drop_since_panel);
+    dp.className = 'v ' + (s.drop_since_panel > 0 ? 'warn' : 'good');
+    dm.textContent = s.drop_since_mode === null ? '…' :
+      '+' + fmtNum(s.drop_since_mode);
+    dm.className = 'v ' + (s.drop_since_mode > 0 ? 'warn' : 'good');
+  } catch(e){ /* panel lagi restart, coba lagi di poll berikutnya */ }
+}
+async function switchMode(mode){
+  if (switching || mode === curMode) return;
+  const nama = mode === 'tuning' ? 'Mode Tuning' : 'Mode Ori';
+  if (!confirm('Ganti ke ' + nama + '? Server di-restart sebentar, ' +
+               'koneksi HP putus sesaat lalu nyambung lagi.')) return;
+  switching = true; paintMode();
+  toast('Mengganti ke ' + nama + '…');
+  try {
+    const r = await fetch('/api/mode', {method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({mode: mode})});
+    const j = await r.json();
+    toast(j.ok ? '✓ ' + j.pesan : '✗ ' + j.pesan);
+  } catch(e){ toast('✗ Gagal ganti mode: ' + e); }
+  switching = false;
+  pollStats();
+}
 async function init(){
   const r = await fetch('/api/info');
   if (!r.ok){ location.reload(); return; }
@@ -187,6 +302,10 @@ async function init(){
     a.download = 'dnstt-config.json'; a.click(); URL.revokeObjectURL(a.href);
   };
   refresh();
+  $('modeOri').onclick = () => switchMode('ori');
+  $('modeTuning').onclick = () => switchMode('tuning');
+  pollStats();
+  setInterval(pollStats, 4000);
 }
 init();
 </script>

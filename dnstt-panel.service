@@ -1,5 +1,5 @@
 [Unit]
-Description=DNSTT Panel (web UI generator config)
+Description=DNSTT Panel (web UI generator config + monitoring + mode)
 After=network-online.target
 Wants=network-online.target
 
@@ -9,8 +9,12 @@ WorkingDirectory=/opt/dnstt-panel
 ExecStart=/usr/bin/python3 /opt/dnstt-panel/panel.py
 Restart=on-failure
 RestartSec=5s
-# Panel hanya membaca config.json-nya sendiri; UUID ada di file itu (600).
+# Panel jalan sebagai root: switch mode butuh sysctl + systemctl +
+# iptables. Tulis dibatasi ProtectSystem=full, kecuali dua path ini
+# (file sysctl tuning + drop-in mode dnstt-server). State monitoring
+# ada di /opt/dnstt-panel/state.json.
 ProtectSystem=full
+ReadWritePaths=/etc/sysctl.d /etc/systemd/system/dnstt-server.service.d
 PrivateTmp=true
 NoNewPrivileges=true
 

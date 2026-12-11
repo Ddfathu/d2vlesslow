@@ -5,8 +5,11 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-Environment=SLOWDNS_KCP_WINDOW=512
+# Env SLOWDNS_KCP_WINDOW diatur drop-in mode
+# (/etc/systemd/system/dnstt-server.service.d/10-d2vlesslow-mode.conf,
+# ditulis installer + panel): Mode Tuning = 512, Mode Ori = tanpa env.
 ExecStartPre=+/usr/local/bin/dnstt-notrack.sh start
+ExecStartPre=+/usr/local/bin/dnstt-acct.sh start
 ExecStart=/usr/local/bin/xray-custom run -config /usr/local/etc/dnstt-server/config.json
 ExecStopPost=+/usr/local/bin/dnstt-notrack.sh stop
 Restart=on-failure
