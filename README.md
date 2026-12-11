@@ -39,9 +39,16 @@ Installer akan:
    UDP 53 dimatikan paksa sesudah peringatan jelas di output.
    **TCP 53 tidak disentuh** — dropbear/SSH di TCP 53 tetap hidup,
    DNSTT hanya butuh UDP-nya.
-5. Menyalakan service `dnstt-server` (UDP 53) dan `dnstt-panel`
+5. **Menaikkan buffer UDP kernel** (`net.core.rmem_max`/`wmem_max`
+   ke 16 MiB, `rmem_default`/`wmem_default` ke 1 MiB) lewat
+   `/etc/sysctl.d/99-d2vlesslow-udp.conf`, biar datagram DNSTT yang
+   datang beruntun tidak dibuang kernel (`RcvbufErrors`) — hanya
+   menaikkan, nilai yang sudah lebih tinggi tidak diturunkan, dan
+   kalau `sysctl` tidak ada installer cukup memberi peringatan lalu
+   lanjut.
+6. Menyalakan service `dnstt-server` (UDP 53) dan `dnstt-panel`
    (TCP 2053, bisa diganti lewat `PANEL_PORT=...`)
-6. Menampilkan URL panel + UUID server
+7. Menampilkan URL panel + UUID server
 
 ## Delegasi DNS (wajib)
 

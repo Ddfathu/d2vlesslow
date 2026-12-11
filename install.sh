@@ -176,6 +176,52 @@ bebaskan_udp53() {
 bebaskan_udp53
 # === END bebas-udp53 ===
 
+echo "== Tuning buffer UDP =="
+# Buffer UDP bawaan kernel sering kekecilan buat DNSTT: datagram
+# yang datang beruntun dari resolver operator bisa dibuang kernel
+# (RcvbufErrors) sebelum sempat dibaca server. Naikkan batas +
+# default-nya SEBELUM dnstt-server jalan, biar socket server
+# langsung kebagian buffer besar sejak start pertama.
+# Hanya menaikkan: nilai yang sudah lebih tinggi tidak diturunkan.
+# === BEGIN tuning-buffer-udp ===
+tuning_buffer_udp() {
+  local conf="${D2VLESSLOW_ROOT:-}/etc/sysctl.d/99-d2vlesslow-udp.conf"
+  local pair key target cur final
+  local -a lines=()
+  if ! command -v sysctl >/dev/null 2>&1; then
+    echo "PERINGATAN: sysctl tidak ditemukan — tuning buffer UDP dilewati, instalasi lanjut."
+    return 0
+  fi
+  for pair in \
+    "net.core.rmem_max 16777216" \
+    "net.core.wmem_max 16777216" \
+    "net.core.rmem_default 1048576" \
+    "net.core.wmem_default 1048576"
+  do
+    key="${pair%% *}"; target="${pair##* }"
+    cur="$(sysctl -n "$key" 2>/dev/null || true)"
+    final="$target"
+    if [[ "$cur" =~ ^[0-9]+$ ]] && [ "$cur" -gt "$target" ]; then
+      final="$cur"
+    fi
+    lines+=("$key = $final")
+    echo "  $key = $final (sebelumnya: ${cur:-tidak diketahui})"
+  done
+  if ! mkdir -p "$(dirname "$conf")" 2>/dev/null \
+     || ! printf '%s\n' "${lines[@]}" > "$conf" 2>/dev/null; then
+    echo "PERINGATAN: gagal menulis $conf — tuning buffer UDP dilewati, instalasi lanjut."
+    return 0
+  fi
+  if sysctl -p "$conf" >/dev/null 2>&1; then
+    echo "Buffer UDP dinaikkan + disimpan di $conf (bertahan sesudah reboot)."
+  else
+    echo "PERINGATAN: sysctl -p $conf gagal — file tetap disimpan buat reboot berikutnya, instalasi lanjut."
+  fi
+  return 0
+}
+tuning_buffer_udp
+# === END tuning-buffer-udp ===
+
 echo "== Service systemd =="
 install -m 0644 dnstt-server.service /etc/systemd/system/dnstt-server.service
 sed "s/__PANEL_PORT__/$PANEL_PORT/g" dnstt-panel.service \
